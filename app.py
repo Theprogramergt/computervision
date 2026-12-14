@@ -235,33 +235,53 @@ def make_coords(image, line_params):
 def average_lines(image, lines):
     """Separate Hough segments into one averaged left + one right lane line."""
     left_fit, right_fit = [], []
+
     if lines is None:
         return None, None
-    width = image.shape[1]
-    mid   = width // 2
 
-    for line in lines:
-        x1, y1, x2, y2 = line[0]
+    width = image.shape[1]
+    mid = width // 2
+
+    # OpenCV may return Hough lines as (N, 1, 4) or (N, 4).
+    # Normalize both formats to a consistent (N, 4) array.
+    try:
+        segments = np.asarray(lines).reshape(-1, 4)
+    except (ValueError, TypeError):
+        return None, None
+
+    for x1, y1, x2, y2 in segments:
+        x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
+
         if x1 == x2:
             continue
+
         slope = (y2 - y1) / (x2 - x1)
         intercept = y1 - slope * x1
         angle = abs(np.degrees(np.arctan(slope)))
+
         if angle < 25 or angle > 85:
             continue
-        # Positional guard: segment midpoint must be on the correct side
+
+        # Positional guard: segment midpoint must be on the correct side.
         seg_mid_x = (x1 + x2) / 2
-        if slope < 0 and seg_mid_x < mid:        # left line → must be left of centre
+
+        if slope < 0 and seg_mid_x < mid:
             left_fit.append((slope, intercept))
-        elif slope > 0 and seg_mid_x > mid:      # right line → must be right of centre
+        elif slope > 0 and seg_mid_x > mid:
             right_fit.append((slope, intercept))
 
-    left_line  = make_coords(image, np.mean(left_fit,  axis=0)) if left_fit  else None
-    right_line = make_coords(image, np.mean(right_fit, axis=0)) if right_fit else None
+    left_line = (
+        make_coords(image, np.mean(left_fit, axis=0))
+        if left_fit else None
+    )
+    right_line = (
+        make_coords(image, np.mean(right_fit, axis=0))
+        if right_fit else None
+    )
 
-    # Final sanity check: left line bottom x must be left of right line bottom x
+    # Final sanity check: left line bottom x must be left of right line bottom x.
     if left_line is not None and right_line is not None:
-        if left_line[0] >= right_line[0]:         # lines have crossed — discard both
+        if left_line[0] >= right_line[0]:
             return None, None
 
     return left_line, right_line
@@ -446,6 +466,8 @@ if "🖼️" in mode:
             if image is None:
                 continue
 
+            # Each sample is independent; don't reuse lanes from the previous image.
+            lane_smoother.__init__()
             result, edges, line_count = process_frame(
                 image, canny_low, canny_high, hough_threshold, min_line_length, max_line_gap
             )
@@ -546,6 +568,8 @@ elif "🎥" in mode:
         frame = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
 
         if frame is not None:
+            # A camera snapshot is independent of previous image processing.
+            lane_smoother.__init__()
             result, edges, line_count = process_frame(
                 frame, canny_low, canny_high, hough_threshold, min_line_length, max_line_gap
             )
